@@ -1838,11 +1838,24 @@ def render_live_html(session_ref: str, output_path: str, poll_ms: int = 1500) ->
 class _NoCacheHandler(SimpleHTTPRequestHandler):
     """Serve preview assets without cache so live sessions refresh correctly."""
 
-    def __init__(self, *args: Any, allowed_bundle: Optional[Path] = None, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         self._root = Path(kwargs.get("directory") or os.getcwd()).resolve()
-        self._allowed_bundle = allowed_bundle
         self._resolved_path: Optional[Path] = None
         super().__init__(*args, **kwargs)
+
+    def _current_bundle(self) -> Optional[Path]:
+        # Re-read the link per request: live sessions repoint `current` at each
+        # newly published bundle while the server keeps running.
+        current = self._root / "current"
+        if not ((self._root / "session.json").is_file() and current.is_symlink()):
+            return None
+        try:
+            bundle = current.resolve(strict=True)
+        except (OSError, RuntimeError):
+            return None
+        if bundle.is_dir() and (bundle / "manifest.json").is_file():
+            return bundle
+        return None
 
     def send_head(self):
         try:
@@ -1850,10 +1863,11 @@ class _NoCacheHandler(SimpleHTTPRequestHandler):
         except (OSError, RuntimeError):
             self.send_error(403, "Preview path is not available")
             return None
-        if not (candidate.is_relative_to(self._root) or
-                (self._allowed_bundle is not None and candidate.is_relative_to(self._allowed_bundle))):
-            self.send_error(403, "Preview path is outside the session")
-            return None
+        if not candidate.is_relative_to(self._root):
+            bundle = self._current_bundle()
+            if bundle is None or not candidate.is_relative_to(bundle):
+                self.send_error(403, "Preview path is outside the session")
+                return None
         self._resolved_path = candidate
         try:
             return super().send_head()
@@ -1877,16 +1891,7 @@ class _NoCacheHandler(SimpleHTTPRequestHandler):
 
 def start_static_server(directory: str, host: str = "127.0.0.1", port: int = 0) -> Tuple[ThreadingHTTPServer, str]:
     root = Path(directory).expanduser().resolve()
-    allowed_bundle = None
-    current = root / "current"
-    if (root / "session.json").is_file() and current.is_symlink():
-        try:
-            bundle = current.resolve(strict=True)
-            if bundle.is_dir() and (bundle / "manifest.json").is_file():
-                allowed_bundle = bundle
-        except (OSError, RuntimeError):
-            pass
-    handler = functools.partial(_NoCacheHandler, directory=str(root), allowed_bundle=allowed_bundle)
+    handler = functools.partial(_NoCacheHandler, directory=str(root))
     server = ThreadingHTTPServer((host, int(port)), handler)
     base_url = f"http://{host}:{server.server_port}"
     return server, base_url

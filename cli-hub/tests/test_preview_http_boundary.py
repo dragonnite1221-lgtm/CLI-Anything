@@ -45,6 +45,41 @@ class PreviewHttpBoundaryTests(unittest.TestCase):
                 server.server_close()
                 thread.join(timeout=5)
 
+    def test_republished_current_bundle_is_served_and_old_bundle_is_denied(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            session = base / "session"
+            first = base / "bundle-1"
+            second = base / "bundle-2"
+            for path in (session, first, second):
+                path.mkdir()
+            (session / "session.json").write_text("{}", encoding="utf-8")
+            (first / "manifest.json").write_text(json.dumps({"n": 1}), encoding="utf-8")
+            (second / "manifest.json").write_text(json.dumps({"n": 2}), encoding="utf-8")
+            current = session / "current"
+            try:
+                current.symlink_to(first, target_is_directory=True)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"symlinks unavailable: {exc}")
+            server, url = start_static_server(str(session))
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with urlopen(f"{url}/current/manifest.json") as response:
+                    self.assertEqual(json.load(response), {"n": 1})
+                current.unlink()
+                current.symlink_to(second, target_is_directory=True)
+                with urlopen(f"{url}/current/manifest.json") as response:
+                    self.assertEqual(json.load(response), {"n": 2})
+                (session / "stale").symlink_to(first, target_is_directory=True)
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(f"{url}/stale/manifest.json")
+                self.assertEqual(error.exception.code, 403)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
+
 
 if __name__ == "__main__":
     unittest.main()

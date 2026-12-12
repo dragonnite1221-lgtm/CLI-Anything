@@ -1838,6 +1838,67 @@ def render_live_html(session_ref: str, output_path: str, poll_ms: int = 1500) ->
 class _NoCacheHandler(SimpleHTTPRequestHandler):
     """Serve preview assets without cache so live sessions refresh correctly."""
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._root = Path(kwargs.get("directory") or os.getcwd()).resolve()
+        self._resolved_path: Optional[Path] = None
+        super().__init__(*args, **kwargs)
+
+    def _current_bundle(self) -> Optional[Path]:
+        # Re-read the link per request: live sessions repoint `current` at each
+        # newly published bundle while the server keeps running.
+        current = self._root / "current"
+        if not ((self._root / "session.json").is_file() and current.is_symlink()):
+            return None
+        try:
+            bundle = current.resolve(strict=True)
+        except (OSError, RuntimeError):
+            return None
+        if bundle.is_dir() and (bundle / "manifest.json").is_file():
+            return bundle
+        return None
+
+    def _allowed(self, candidate: Path) -> bool:
+        if candidate.is_relative_to(self._root):
+            return True
+        bundle = self._current_bundle()
+        return bundle is not None and candidate.is_relative_to(bundle)
+
+    def send_head(self):
+        try:
+            candidate = Path(super().translate_path(self.path)).resolve()
+        except (OSError, RuntimeError):
+            self.send_error(403, "Preview path is not available")
+            return None
+        if not self._allowed(candidate):
+            self.send_error(403, "Preview path is outside the session")
+            return None
+        if candidate.is_dir():
+            # SimpleHTTPRequestHandler.send_head() picks index.html or index.htm itself and
+            # opens it without translate_path(), so check the index it will pick as well.
+            for name in ("index.html", "index.htm"):
+                index = candidate / name
+                if not index.is_file():
+                    continue
+                try:
+                    resolved_index = index.resolve(strict=True)
+                except (OSError, RuntimeError):
+                    self.send_error(403, "Preview path is not available")
+                    return None
+                if not self._allowed(resolved_index):
+                    self.send_error(403, "Preview path is outside the session")
+                    return None
+                break
+        self._resolved_path = candidate
+        try:
+            return super().send_head()
+        finally:
+            self._resolved_path = None
+
+    def translate_path(self, path: str) -> str:
+        if self._resolved_path is not None:
+            return str(self._resolved_path)
+        return super().translate_path(path)
+
     def end_headers(self) -> None:
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
         self.send_header("Pragma", "no-cache")

@@ -80,6 +80,47 @@ class PreviewHttpBoundaryTests(unittest.TestCase):
                 server.server_close()
                 thread.join(timeout=5)
 
+    def test_directory_index_symlinks_outside_the_roots_are_denied(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            session = base / "session"
+            bundle = base / "bundle"
+            leaky = session / "leaky"
+            for path in (session, bundle, leaky, bundle / "page", session / "plain"):
+                path.mkdir()
+            (session / "session.json").write_text("{}", encoding="utf-8")
+            (bundle / "manifest.json").write_text("{}", encoding="utf-8")
+            (bundle / "page" / "index.html").write_text("bundle page", encoding="utf-8")
+            (session / "plain" / "index.htm").write_text("session page", encoding="utf-8")
+            outside = base / "private.html"
+            outside.write_text("private marker", encoding="utf-8")
+            try:
+                (session / "current").symlink_to(bundle, target_is_directory=True)
+                (leaky / "index.html").symlink_to(outside)
+                (bundle / "page" / "index.htm").symlink_to(outside)
+                (bundle / "leaky").mkdir()
+                (bundle / "leaky" / "index.htm").symlink_to(outside)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"symlinks unavailable: {exc}")
+            server, url = start_static_server(str(session))
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                for path in ("leaky/", "current/leaky/"):
+                    with self.subTest(path=path):
+                        with self.assertRaises(HTTPError) as error:
+                            urlopen(f"{url}/{path}")
+                        self.assertEqual(error.exception.code, 403)
+                # The index the server actually picks is checked: index.html wins over the outside index.htm.
+                for path, body in (("current/page/", "bundle page"), ("plain/", "session page")):
+                    with self.subTest(path=path):
+                        with urlopen(f"{url}/{path}") as response:
+                            self.assertEqual(response.read().decode("utf-8"), body)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
+
 
 if __name__ == "__main__":
     unittest.main()

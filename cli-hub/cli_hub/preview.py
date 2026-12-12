@@ -1857,17 +1857,37 @@ class _NoCacheHandler(SimpleHTTPRequestHandler):
             return bundle
         return None
 
+    def _allowed(self, candidate: Path) -> bool:
+        if candidate.is_relative_to(self._root):
+            return True
+        bundle = self._current_bundle()
+        return bundle is not None and candidate.is_relative_to(bundle)
+
     def send_head(self):
         try:
             candidate = Path(super().translate_path(self.path)).resolve()
         except (OSError, RuntimeError):
             self.send_error(403, "Preview path is not available")
             return None
-        if not candidate.is_relative_to(self._root):
-            bundle = self._current_bundle()
-            if bundle is None or not candidate.is_relative_to(bundle):
-                self.send_error(403, "Preview path is outside the session")
-                return None
+        if not self._allowed(candidate):
+            self.send_error(403, "Preview path is outside the session")
+            return None
+        if candidate.is_dir():
+            # SimpleHTTPRequestHandler.send_head() picks index.html or index.htm itself and
+            # opens it without translate_path(), so check the index it will pick as well.
+            for name in ("index.html", "index.htm"):
+                index = candidate / name
+                if not index.is_file():
+                    continue
+                try:
+                    resolved_index = index.resolve(strict=True)
+                except (OSError, RuntimeError):
+                    self.send_error(403, "Preview path is not available")
+                    return None
+                if not self._allowed(resolved_index):
+                    self.send_error(403, "Preview path is outside the session")
+                    return None
+                break
         self._resolved_path = candidate
         try:
             return super().send_head()

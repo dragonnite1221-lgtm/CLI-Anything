@@ -1,0 +1,73 @@
+{
+  "provider": "antigravity",
+  "mechanism": "local-cli",
+  "family": "gemini-flash",
+  "requested_model": "gemini-3.8-flash-high",
+  "confirmed_model": "gemini-3.8-flash-high",
+  "catalog_models": [
+    "gemini-3.8-flash-high",
+    "gemini-3.8-flash-medium",
+    "gemini-3.8-flash-low",
+    "gemini-3.7-flash-high",
+    "gemini-3.7-flash-medium",
+    "gemini-3.7-flash-low",
+    "gemini-3.6-flash-high",
+    "gemini-3.6-flash-medium",
+    "gemini-3.6-flash-low",
+    "gemini-3.1-pro-high",
+    "gemini-3.1-pro-low",
+    "claude-sonnet-4-6",
+    "claude-opus-4-6-thinking",
+    "gpt-oss-120b-medium"
+  ],
+  "catalog_observed_at_utc": "2026-09-30T23:25:19.728166+00:00",
+  "baseline": "c82447574f3f1a6b2b9ffcb00ebeb3baf6e77b60",
+  "reviewed_fix_head": "cd894e0cfa8a4169392c3f8735375171a1c80699",
+  "reviewed_tree": "0d0ae66a342e4dacfd04e3f8ecd4acabdcee22b5",
+  "review_result": {
+    "reviewed_head": "cd894e0cfa8a4169392c3f8735375171a1c80699",
+    "findings": [],
+    "verdict": "APPROVE",
+    "coverage_limits": [
+      "UNC share-root argument normalization (`anchor.rstrip('\\\\')`) addresses syntactic argument formatting only; live network filesystem semantics, security under SMB/DFS/redirectors, and handle-relative NtCreateFile traversal over network shares remain unverified.",
+      "Hardlink verification (`links == 1`) remains a point-in-time check; subsequent hardlinks created elsewhere cannot redirect the already-opened handle but are not blocked by Windows share flags.",
+      "All reparse-bearing components (directory junctions, symlinks, volume mount points, cloud placeholders, App Execution Aliases) are rejected by design as a compatibility and security tradeoff.",
+      "Alternate data streams (`:`), Win32 device namespaces (`\\\\.\\`, `\\\\?\\`), and trailing dot/space components are rejected.",
+      "Preview file creation and truncation are non-transactional: failures during initialization or writes do not roll back created or truncated files.",
+      "Privileged symlink creation requiring `SeCreateSymbolicLinkPrivilege` (WinError 1314) was skipped; native NTFS junction, hardlink, handle locking, and relative-open behavior were natively verified.",
+      "The existing POSIX branch remains unchanged with its documented residual parent-swap TOCTOU window."
+    ]
+  },
+  "conversation_id": "89686d5b-387d-464c-b703-415196382ee6",
+  "result_capture": "review-updated-output.jsonl",
+  "review_scope": "Complete native Windows safe-output helper/caller/test diff and necessary existing contract context only.",
+  "packet_sha256": "0ee041d83b38ec7b21443e4fa3bcf1a5a46043339f44efa8325d8dbbb13693ed",
+  "original_packet_sha256": "1c80964cf3986ae26362fb5cb55fb5a9439d83a1927d9ea2acaa7abaa8f0d827",
+  "initial_attempt": "Timed out with empty partial response; not treated as approval. Same conversation resumed to obtain this genuine result.",
+  "reviewed_files": {
+    "cli-hub/cli_hub/_safe_output.py": "cfa891f9d8c1c0cdbb92523bf46f5d1f6e69c06ab0cf44bf96dbb173d34070c3",
+    "cli-hub/cli_hub/_win_file_api.py": "6e66d4b7addf0ad3eedd12f877afba09889ecb19b95916620cefda4b13e864d4",
+    "cli-hub/cli_hub/_win_safe_output.py": "ee1feaf8fcd18b8374fa842f789ce6ce13d7c6b007df08a6c78baf660e75650e",
+    "cli-hub/tests/_windows_reparse.py": "6299247a59e59a1845bee33ac60cc0f16861301f08e7fa8184fa82f22f923b50",
+    "cli-hub/tests/test_windows_root_anchor.py": "251272493cc7be20382cb820799be3d86dd0bacb6cfa82c0136db1201df44382",
+    "cli-hub/tests/test_windows_safe_output.py": "01564ac75fd3d9123d23a1ebe272f18977603a6b634fff3e074bc7f5d13d650d"
+  },
+  "tests": {
+    "native_windows": {
+      "head": "cd894e0cfa8a4169392c3f8735375171a1c80699",
+      "collected": 148,
+      "passed": 140,
+      "skipped": 8
+    },
+    "linux_previous_snapshot": {
+      "head": "bc64c2ef6a5f174435f554cf9ccf5660bd35e097",
+      "collected": 145,
+      "passed": 132,
+      "skipped": 13
+    },
+    "linux_current_attempt": "WSL CreateInstance/E_FAIL before tests started; current Linux results pending hosted CI",
+    "offline_attestation_regressions": 15
+  },
+  "trust_limit": "Maintainer-recorded local review attestation, not independent cryptographic authentication of AI identity. Hosted job validates this record and does not invoke a model.",
+  "activation_status": "Candidate is not installed; parent owns merge and later deployment."
+}

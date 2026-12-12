@@ -11,6 +11,7 @@ import subprocess
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
+from cli_hub._safe_output import open_safe_output as _open_safe_output, safe_output_file as _safe_output_file
 
 
 def _read_json(path: Path) -> Dict[str, Any]:
@@ -639,7 +640,7 @@ def render_session_text(session_ref: str) -> str:
 
 def _artifact_href(output_dir: Path, bundle_dir: Path, artifact_path: str) -> str:
     target = (bundle_dir / artifact_path).resolve()
-    return os.path.relpath(target, output_dir)
+    return Path(os.path.relpath(target, output_dir)).as_posix()
 
 
 def _render_artifact_card(output_dir: Path, bundle_dir: Path, artifact: Dict[str, Any]) -> str:
@@ -744,8 +745,7 @@ def render_html(bundle_ref: str, output_path: str) -> str:
     manifest = payload["manifest"]
     summary = payload["summary"]
     trajectory = payload.get("trajectory")
-    output_file = Path(output_path).expanduser().resolve()
-    output_file.parent.mkdir(parents=True, exist_ok=True)
+    (output_file := _safe_output_file(output_path)).parent.mkdir(parents=True, exist_ok=True)
 
     headline = html.escape(
         summary.get("headline", f"{manifest.get('software', 'Preview')} preview bundle")
@@ -1009,7 +1009,7 @@ def render_html(bundle_ref: str, output_path: str) -> str:
 </body>
 </html>
 """
-    with open(output_file, "w", encoding="utf-8") as fh:
+    with _open_safe_output(output_file) as fh:
         fh.write(html_text)
     return str(output_file)
 
@@ -1019,8 +1019,7 @@ def render_live_html(session_ref: str, output_path: str, poll_ms: int = 1500) ->
     session_dir = Path(payload["session_dir"])
     session = payload["session"]
     trajectory = payload.get("trajectory")
-    output_file = Path(output_path).expanduser().resolve()
-    output_file.parent.mkdir(parents=True, exist_ok=True)
+    (output_file := _safe_output_file(output_path)).parent.mkdir(parents=True, exist_ok=True)
     headline = html.escape(
         session.get("project_name")
         or session.get("project_path")
@@ -1720,7 +1719,7 @@ def render_live_html(session_ref: str, output_path: str, poll_ms: int = 1500) ->
           <article class="thumb">
             <img src="${{escapeHtml(url)}}" alt="${{escapeHtml(artifact.label || artifact.artifact_id || "Gallery frame")}}">
             <div class="label">${{escapeHtml(artifact.label || artifact.artifact_id || "Frame")}}</div>
-            <div class="meta">${{artifact.time_s != null ? `t=${{artifact.time_s}}s` : ""}}</div>
+            <div class="meta">${{artifact.time_s != null ? `t=${{escapeHtml(artifact.time_s)}}s` : ""}}</div>
           </article>
         `;
       }}).filter(Boolean);
@@ -1831,13 +1830,74 @@ def render_live_html(session_ref: str, output_path: str, poll_ms: int = 1500) ->
 </body>
 </html>
 """
-    with open(output_file, "w", encoding="utf-8") as fh:
+    with _open_safe_output(output_file) as fh:
         fh.write(html_text)
     return str(output_file)
 
 
 class _NoCacheHandler(SimpleHTTPRequestHandler):
     """Serve preview assets without cache so live sessions refresh correctly."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._root = Path(kwargs.get("directory") or os.getcwd()).resolve()
+        self._resolved_path: Optional[Path] = None
+        super().__init__(*args, **kwargs)
+
+    def _current_bundle(self) -> Optional[Path]:
+        # Re-read the link per request: live sessions repoint `current` at each
+        # newly published bundle while the server keeps running.
+        current = self._root / "current"
+        if not ((self._root / "session.json").is_file() and current.is_symlink()):
+            return None
+        try:
+            bundle = current.resolve(strict=True)
+        except (OSError, RuntimeError):
+            return None
+        if bundle.is_dir() and (bundle / "manifest.json").is_file():
+            return bundle
+        return None
+
+    def _allowed(self, candidate: Path) -> bool:
+        if candidate.is_relative_to(self._root):
+            return True
+        bundle = self._current_bundle()
+        return bundle is not None and candidate.is_relative_to(bundle)
+
+    def send_head(self):
+        try:
+            candidate = Path(super().translate_path(self.path)).resolve()
+        except (OSError, RuntimeError):
+            self.send_error(403, "Preview path is not available")
+            return None
+        if not self._allowed(candidate):
+            self.send_error(403, "Preview path is outside the session")
+            return None
+        if candidate.is_dir():
+            # SimpleHTTPRequestHandler.send_head() picks index.html or index.htm itself and
+            # opens it without translate_path(), so check the index it will pick as well.
+            for name in ("index.html", "index.htm"):
+                index = candidate / name
+                if not index.is_file():
+                    continue
+                try:
+                    resolved_index = index.resolve(strict=True)
+                except (OSError, RuntimeError):
+                    self.send_error(403, "Preview path is not available")
+                    return None
+                if not self._allowed(resolved_index):
+                    self.send_error(403, "Preview path is outside the session")
+                    return None
+                break
+        self._resolved_path = candidate
+        try:
+            return super().send_head()
+        finally:
+            self._resolved_path = None
+
+    def translate_path(self, path: str) -> str:
+        if self._resolved_path is not None:
+            return str(self._resolved_path)
+        return super().translate_path(path)
 
     def end_headers(self) -> None:
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")

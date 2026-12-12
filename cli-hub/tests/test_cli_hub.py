@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import tempfile
 from pathlib import Path
 from unittest.mock import patch, MagicMock
@@ -169,7 +170,10 @@ def _make_preview_session(tmp_path: Path, *, with_trajectory: bool = False) -> P
     bundle_dir = _make_preview_bundle(tmp_path)
     session_dir = tmp_path / "live-session"
     session_dir.mkdir()
-    (session_dir / "current").symlink_to(bundle_dir, target_is_directory=True)
+    # Session inspection accepts a current bundle directory as well as a
+    # symlink. Keep general session tests usable without symlink privileges;
+    # dedicated symlink safety tests create and verify actual symlinks.
+    shutil.copytree(bundle_dir, session_dir / "current")
     session = {
         "protocol_version": "preview-live/v1",
         "software": "shotcut",
@@ -428,6 +432,17 @@ class TestPreviewBundle:
         assert 'const CURRENT_LINK = "current";' in content
         assert "manifest = await fetchJson(`${CURRENT_LINK}/manifest.json`);" in content
         assert "const POLL_MS = 800;" in content
+
+    def test_render_live_html_escapes_gallery_time_s_before_innerhtml(self, tmp_path):
+        """Regression test for CLI-Anything-2: gallery artifact.time_s must be
+        HTML-escaped before it reaches root.innerHTML, same as every other
+        artifact field (label, url) rendered in the gallery card."""
+        session_dir = _make_preview_session(tmp_path)
+        output_path = tmp_path / "live.html"
+        render_live_html(str(session_dir), str(output_path), poll_ms=800)
+        content = output_path.read_text()
+        assert "t=${escapeHtml(artifact.time_s)}s" in content
+        assert "t=${artifact.time_s}s" not in content
 
     def test_render_live_html_with_trajectory(self, tmp_path):
         session_dir = _make_preview_session(tmp_path, with_trajectory=True)
@@ -784,6 +799,12 @@ class TestScriptStrategy:
 
 class TestAnalytics:
     """Tests for analytics.py — opt-out, event firing, event names."""
+
+    @pytest.fixture(autouse=True)
+    def isolated_home(self, tmp_path, monkeypatch):
+        # Cleared environments must not remove the home lookup or write to
+        # a developer's real home (Windows uses USERPROFILE, not HOME).
+        monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
 
     def test_analytics_enabled_by_default(self):
         with patch.dict(os.environ, {}, clear=True):
